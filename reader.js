@@ -39,15 +39,15 @@ const count = document.querySelector('.count');
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const markers = pages.map(() => progress.appendChild(document.createElement('span')));
 let current = -1;
+let previousScrollTop = reader.scrollTop;
 
-function updateProgress() {
-  if (pages.length === 0) return;
+function pageAt(offset = 0) {
+  const position = reader.getBoundingClientRect().top + offset + 1;
+  return pages.findLastIndex(page => page.getBoundingClientRect().top <= position);
+}
 
-  const readerTop = reader.getBoundingClientRect().top;
-  const index = pages.findLastIndex(page => page.getBoundingClientRect().top <= readerTop + 1);
-  const active = Math.max(0, index);
-  if (active === current) return;
-
+function showProgress(active) {
+  if (active < 0 || active === current) return;
   current = active;
   count.textContent = 'ברכה ' + (current + 1) + ' מתוך ' + pages.length;
   markers.forEach((marker, index) => {
@@ -63,23 +63,46 @@ function scrollReader(distance) {
   });
 }
 
-function turnPage(step) {
-  const target = pages[current + step];
+function turnPage(index) {
+  const target = pages[index];
   if (!target) return;
+  showProgress(index);
   scrollReader(target.getBoundingClientRect().top - reader.getBoundingClientRect().top);
 }
 
-reader.addEventListener('scroll', updateProgress, { passive: true });
-window.addEventListener('resize', updateProgress);
+function settleProgress() {
+  previousScrollTop = reader.scrollTop;
+  showProgress(pageAt());
+}
+
+const supportsScrollEnd = 'onscrollend' in reader;
+let settleTimer;
+reader.addEventListener('scroll', () => {
+  const scrollTop = reader.scrollTop;
+  const movingDown = scrollTop > previousScrollTop;
+  previousScrollTop = scrollTop;
+
+  // Follow the edge where a new blessing first enters the viewport.
+  const leadingEdge = movingDown ? reader.clientHeight - 8 : 0;
+  showProgress(pageAt(leadingEdge));
+
+  if (!supportsScrollEnd) {
+    clearTimeout(settleTimer);
+    settleTimer = setTimeout(settleProgress, 150);
+  }
+}, { passive: true });
+reader.addEventListener('scrollend', settleProgress);
+window.addEventListener('resize', settleProgress);
 document.addEventListener('keydown', event => {
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
   const steps = { ArrowDown: 1, PageDown: 1, ArrowUp: -1, PageUp: -1 };
   if (!Object.hasOwn(steps, event.key)) return;
 
-  if (current < 0) return;
+  const visiblePage = pageAt();
+  if (visiblePage < 0) return;
 
   const step = steps[event.key];
-  const pageBounds = pages[current].getBoundingClientRect();
+  const pageBounds = pages[visiblePage].getBoundingClientRect();
   const readerBounds = reader.getBoundingClientRect();
   const remaining = step > 0
     ? pageBounds.bottom - readerBounds.bottom
@@ -90,7 +113,7 @@ document.addEventListener('keydown', event => {
     scrollReader(step * Math.min(remaining, reader.clientHeight * 0.85));
     return;
   }
-  turnPage(step);
+  turnPage(visiblePage + step);
 });
 
-updateProgress();
+settleProgress();
